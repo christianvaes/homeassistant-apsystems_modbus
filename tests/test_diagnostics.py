@@ -7,7 +7,7 @@ import json
 from modbus_connection.mock import MockModbusConnection
 
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.apsystems_modbus.diagnostics import (
     async_get_config_entry_diagnostics,

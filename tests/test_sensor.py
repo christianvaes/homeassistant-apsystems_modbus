@@ -9,10 +9,10 @@ from modbus_connection import ModbusTimeoutError
 from modbus_connection.mock import MockModbusConnection, MockModbusUnit
 import pytest
 
-from homeassistant.const import STATE_UNAVAILABLE, EntityCategory
+from homeassistant.const import CONF_MAC, STATE_UNAVAILABLE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.apsystems_modbus.const import CONF_INVERTERS, DOMAIN
 from custom_components.apsystems_modbus.lifetime import async_request_start
@@ -132,6 +132,46 @@ async def test_devices(
     assert inverter.model == "DS3"
     assert inverter.sw_version is None
     assert inverter.via_device_id == ecu.id
+
+
+def entry_with_mac() -> MockConfigEntry:
+    """A config entry for the mock ECU that knows the MAC address of the ECU."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="APsystems ECU",
+        unique_id="704000000001",
+        data={
+            "host": "192.0.2.10",
+            "port": 502,
+            CONF_MAC: "80:97:1b:00:00:01",
+            CONF_INVERTERS: INVERTERS,
+        },
+    )
+
+
+async def test_ecu_device_has_its_model_and_mac(
+    hass: HomeAssistant, mock_ecu: MockModbusConnection
+) -> None:
+    entry = entry_with_mac()
+    await setup_entry(hass, entry)
+
+    ecu = dr.async_get(hass).async_get_device_by_identifier(
+        (DOMAIN, "ecu-704000000001"), entry.entry_id
+    )
+    assert ecu is not None
+    assert ecu.name == "APsystems ECU"
+    assert ecu.model == "ECU"
+    assert ecu.connections == {(dr.CONNECTION_NETWORK_MAC, "80:97:1b:00:00:01")}
+
+
+async def test_setup_uses_no_deprecated_home_assistant_api(
+    hass: HomeAssistant,
+    mock_ecu: MockModbusConnection,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await setup_entry(hass, entry_with_mac())
+
+    assert "Detected that custom integration 'apsystems_modbus'" not in caplog.text
 
 
 async def test_missing_inverter_goes_unavailable_totals_stay(

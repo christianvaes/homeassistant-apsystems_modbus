@@ -23,7 +23,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
 )
@@ -2077,7 +2077,9 @@ async def test_brake_after_two_refreshes_tells_the_user(
 
     assert writes == []
     issue_id = f"check_installation_power_{entry.entry_id}"
-    assert ir.async_get(hass).async_get_issue("apsystems_modbus", issue_id)
+    issue = ir.async_get(hass).async_get_issue("apsystems_modbus", issue_id)
+    assert issue is not None
+    assert issue.config_entry_id == entry.entry_id
     assert "check the installation power" in caplog.text
 
     # A new choice starts over and clears the notice.

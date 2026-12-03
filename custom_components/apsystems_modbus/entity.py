@@ -19,30 +19,27 @@ def ecu_identifier(entry: ApsystemsConfigEntry) -> tuple[str, str]:
 
 def ecu_device_info(entry: ApsystemsConfigEntry) -> DeviceInfo:
     """Describe the ECU; it does not report its own model or serial over Modbus."""
-    info = DeviceInfo(
+    mac = entry.data.get(CONF_MAC)
+    return DeviceInfo(
         identifiers={ecu_identifier(entry)},
+        connections={(CONNECTION_NETWORK_MAC, mac)} if mac else set(),
         name=entry.title,
         manufacturer=MANUFACTURER,
         model="ECU",
     )
-    if mac := entry.data.get(CONF_MAC):
-        info["connections"] = {(CONNECTION_NETWORK_MAC, mac)}
-    return info
 
 
-def inverter_device_info(item: InverterConfig, ecu_device_id: str | None) -> DeviceInfo:
+def inverter_device_info(item: InverterConfig, ecu_device_id: str) -> DeviceInfo:
     """Describe one inverter from what the config flow read out of model 1."""
     serial = item["serial_number"]
-    info = DeviceInfo(
+    return DeviceInfo(
         identifiers={(DOMAIN, serial)},
         name=f"Inverter {serial}",
         manufacturer=MANUFACTURER,
         model=item["model"] or None,
         serial_number=serial,
+        via_device_id=ecu_device_id,
     )
-    if ecu_device_id:
-        info["via_device_id"] = ecu_device_id
-    return info
 
 
 class EcuEntity(CoordinatorEntity[EcuCoordinator]):

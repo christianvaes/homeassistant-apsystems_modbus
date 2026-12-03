@@ -134,6 +134,8 @@ class EcuCoordinator(DataUpdateCoordinator[EcuData]):
     """
 
     config_entry: ApsystemsConfigEntry
+    ecu_device_id: str
+    """Device registry id of the ECU, set by setup before the platforms load."""
 
     def __init__(
         self,
@@ -172,8 +174,6 @@ class EcuCoordinator(DataUpdateCoordinator[EcuData]):
         """Read time per inverter in the last poll, for diagnostics."""
         # When the current or last poll started reading.
         self.cycle_started = dt_util.utcnow()
-        self.ecu_device_id: str | None = None
-        """Device registry id of the ECU, set once the device is registered."""
         self.serials: dict[int, str] = {
             item[CONF_UNIT_ID]: item[CONF_SERIAL_NUMBER]
             for item in entry.data[CONF_INVERTERS]
@@ -542,6 +542,7 @@ class EcuCoordinator(DataUpdateCoordinator[EcuData]):
             self.hass,
             DOMAIN,
             issue_id,
+            config_entry_id=self.config_entry.entry_id,
             is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key="addresses_changed",
@@ -572,6 +573,7 @@ class EcuCoordinator(DataUpdateCoordinator[EcuData]):
                 self.hass,
                 DOMAIN,
                 silent_issue_id(self.config_entry.entry_id),
+                config_entry_id=self.config_entry.entry_id,
                 is_fixable=False,
                 severity=ir.IssueSeverity.WARNING,
                 translation_key="ecu_not_answering",

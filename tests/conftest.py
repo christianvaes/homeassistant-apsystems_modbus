@@ -13,7 +13,7 @@ from unittest.mock import patch
 from modbus_connection.mock import MockModbusConnection, MockModbusUnit
 import pytest
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.apsystems_modbus.const import (
     CONF_INVERTERS,
@@ -23,8 +23,6 @@ from custom_components.apsystems_modbus.const import (
     DOMAIN,
 )
 from custom_components.apsystems_modbus.ecu import GRID_CONNECTION_ADDRESS
-
-pytest_plugins = "pytest_homeassistant_custom_component"
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -71,11 +69,6 @@ INVERTERS = [
         CONF_MODEL: "DS3",
     },
 ]
-
-
-@pytest.fixture(autouse=True)
-def enable_custom_integrations_fixture(enable_custom_integrations: None) -> None:
-    """Let Home Assistant load integrations from custom_components."""
 
 
 @pytest.fixture(autouse=True)

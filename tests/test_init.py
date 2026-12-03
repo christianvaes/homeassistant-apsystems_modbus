@@ -18,7 +18,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import (
+from pytest_homeassistant.common import (
     MockConfigEntry,
     async_fire_time_changed,
 )
@@ -667,6 +667,7 @@ async def test_changed_address_is_held_back_and_reported(
     assert mock_config_entry.runtime_data.data.available == {1}
     issue = new_address_issue(hass, mock_config_entry)
     assert issue is not None
+    assert issue.config_entry_id == mock_config_entry.entry_id
     assert issue.translation_placeholders == {
         "id": "704000000001",
         "old": "1",
@@ -1103,9 +1104,34 @@ async def test_long_silence_of_the_ecu_shows_a_notice(
 
     freezer.tick(timedelta(hours=2))
     await coordinator.async_refresh()
-    assert issues.async_get_issue(DOMAIN, issue_id) is not None
+    issue = issues.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None
+    assert issue.config_entry_id == mock_config_entry.entry_id
 
     for unit_id in (1, 2):
         mock_ecu.for_unit(unit_id).fail_requests(None)
     await coordinator.async_refresh()
+    assert issues.async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_removing_the_ecu_removes_its_notices(
+    hass: HomeAssistant,
+    mock_ecu: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    await setup_entry(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data
+    issues = ir.async_get(hass)
+    issue_id = f"ecu_not_answering_{mock_config_entry.entry_id}"
+    for unit_id in (1, 2):
+        mock_ecu.for_unit(unit_id).fail_requests(ModbusTimeoutError())
+    await coordinator.async_refresh()
+    freezer.tick(timedelta(hours=3))
+    await coordinator.async_refresh()
+    assert issues.async_get_issue(DOMAIN, issue_id) is not None
+
+    await hass.config_entries.async_remove(mock_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
     assert issues.async_get_issue(DOMAIN, issue_id) is None

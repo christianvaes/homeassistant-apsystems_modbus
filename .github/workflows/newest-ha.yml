@@ -29,6 +29,6 @@ jobs:
         run: |
           uv venv --python 3.14 .venv
           uv pip install --python .venv/bin/python -r requirements_dev.txt
-          uv pip install --python .venv/bin/python --upgrade pytest-homeassistant-custom-component
+          uv pip install --python .venv/bin/python --upgrade pytest-homeassistant
       - name: Test
         run: scripts/test

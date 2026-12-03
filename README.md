@@ -1,9 +1,9 @@
 # <img src="custom_components/apsystems_modbus/brand/icon@2x.png" alt="" width="40" align="top"> APsystems Modbus for Home Assistant
 
 [![Release](https://img.shields.io/github/v/release/christianvaes/homeassistant-apsystems_modbus)](https://github.com/christianvaes/homeassistant-apsystems_modbus/releases)
-[![HACS](https://img.shields.io/badge/HACS-default-41BDF5)](https://hacs.xyz)
+[![Marketplace](https://img.shields.io/badge/Marketplace-default-41BDF5)](https://www.home-assistant.io/integrations/marketplace/)
 [![CI](https://github.com/christianvaes/homeassistant-apsystems_modbus/actions/workflows/ci.yml/badge.svg)](https://github.com/christianvaes/homeassistant-apsystems_modbus/actions/workflows/ci.yml)
-[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.10%2B-18BCF2)](https://www.home-assistant.io)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2026.11%2B-18BCF2)](https://www.home-assistant.io)
 [![Maintained](https://img.shields.io/badge/Maintained-yes-brightgreen)](https://github.com/christianvaes/homeassistant-apsystems_modbus/commits/main)
 [![Donate](https://img.shields.io/badge/Donate-PayPal-00457C)](https://www.paypal.com/donate/?business=FAQ9J5JDQY7NW&no_recurring=1&currency_code=EUR)
 
@@ -71,14 +71,15 @@ Troubleshooting).
    takes over.
 4. Let **nothing else talk to the ECU over Modbus**. In tests a second
    connection made the ECU stop answering the integration.
-5. Home Assistant 2026.10.0 or newer.
+5. Home Assistant 2026.11.0 or newer.
 
 ## Installation and setup
 
-[![Open your Home Assistant instance and open this repository inside HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=christianvaes&repository=homeassistant-apsystems_modbus&category=integration)
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=christianvaes&repository=homeassistant-apsystems_modbus&category=integration)
 
-Open the repository in HACS with the button, or search for *APsystems Modbus*
-in HACS. Choose *Download* and restart Home Assistant.
+Open the repository in the Marketplace with the button, or search for
+*APsystems Modbus* under *Settings → Marketplace*. Choose *Install*. Home
+Assistant opens the setup right away, without a restart.
 
 Home Assistant discovers the ECU on your network. Accept it under *Settings →
 Devices & services*, or add it yourself with the IP address of the ECU (port

@@ -22,7 +22,7 @@ from .coordinator import (
     silent_issue_id,
 )
 from .ecu import Inverter
-from .entity import ecu_device_info, ecu_identifier
+from .entity import ecu_identifier
 from .inverter_output import output_store_for, stored_off
 from .lifetime import EnergyLedger
 from .power_limit import (
@@ -68,7 +68,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ApsystemsConfigEntry) ->
     # removing and re-adding the integration.
     ledger = EnergyLedger(hass, entry.unique_id or entry.entry_id)
     await ledger.async_load()
+    # The inverter devices hang below the ECU device, so register that first.
+    # Its name, model and MAC come from the device info of its entities.
+    registry = dr.async_get(hass)
+    ecu_device = registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={ecu_identifier(entry)}
+    )
     coordinator = EcuCoordinator(hass, entry, inverters, lead, ledger)
+    coordinator.ecu_device_id = ecu_device.id
     entry.runtime_data = coordinator
     await coordinator.power_limit.async_load()
     await coordinator.inverter_output.async_load()
@@ -76,12 +83,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ApsystemsConfigEntry) ->
     ir.async_delete_issue(hass, DOMAIN, issue_id_for(entry.entry_id))
     ir.async_delete_issue(hass, DOMAIN, new_address_issue_id(entry.entry_id))
     ir.async_delete_issue(hass, DOMAIN, silent_issue_id(entry.entry_id))
-    # The inverter devices hang below the ECU device, so register that first.
-    registry = dr.async_get(hass)
-    ecu_device = registry.async_get_or_create(
-        config_entry_id=entry.entry_id, **ecu_device_info(entry)
-    )
-    coordinator.ecu_device_id = ecu_device.id
     _remove_stale_devices(registry, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     coordinator.inverter_output.async_start(entry)
@@ -134,9 +135,6 @@ async def _async_remove_limit(hass: HomeAssistant, entry: ApsystemsConfigEntry) 
     store = store_for(hass, entry.entry_id)
     desired = stored_choice(await store.async_load())
     await store.async_remove()
-    ir.async_delete_issue(hass, DOMAIN, issue_id_for(entry.entry_id))
-    ir.async_delete_issue(hass, DOMAIN, new_address_issue_id(entry.entry_id))
-    ir.async_delete_issue(hass, DOMAIN, silent_issue_id(entry.entry_id))
     if desired is None:
         return
     try:

@@ -47,7 +47,7 @@ known-first-party = ["custom_components.apsystems_modbus"]
 section-order = ["future", "standard-library", "third-party", "homeassistant", "first-party", "local-folder"]
 
 [tool.ruff.lint.isort.sections]
-homeassistant = ["homeassistant", "pytest_homeassistant_custom_component"]
+homeassistant = ["homeassistant", "pytest_homeassistant"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "pep257"
@@ -67,5 +67,7 @@ implicit_reexport = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-addopts = "-p no:cacheprovider --cov=custom_components/apsystems_modbus --cov-report=term-missing"
+# Let Home Assistant install its httpx alias before respx is imported.
+addopts = "-p no:respx -p no:cacheprovider --cov=custom_components/apsystems_modbus --cov-report=term-missing"
