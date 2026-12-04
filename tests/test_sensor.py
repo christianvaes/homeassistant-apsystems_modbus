@@ -14,7 +14,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.apsystems_modbus.const import CONF_INVERTERS, DOMAIN
+from custom_components.apsystems_modbus.const import (
+    CONF_INSTALLATION_POWER,
+    CONF_INVERTERS,
+    DOMAIN,
+)
 from custom_components.apsystems_modbus.lifetime import async_request_start
 
 from .conftest import INVERTERS, set_float32
@@ -172,6 +176,72 @@ async def test_setup_uses_no_deprecated_home_assistant_api(
     await setup_entry(hass, entry_with_mac())
 
     assert "Detected that custom integration 'apsystems_modbus'" not in caplog.text
+
+
+ECU_ENTITY_IDS = {
+    "sensor.apsystems_ecu_power",
+    "sensor.apsystems_ecu_energy_today",
+    "sensor.apsystems_ecu_inverters_online",
+    "sensor.apsystems_ecu_last_data_update",
+    "sensor.apsystems_ecu_lifetime_energy",
+    "sensor.apsystems_ecu_lifetime_peak_power",
+    "binary_sensor.apsystems_ecu_inverters_enabled",
+    "number.apsystems_ecu_power_limit",
+    "number.apsystems_ecu_power_limit_kw",
+    "switch.apsystems_ecu_inverter_output",
+}
+INVERTER_ENTITY_IDS = {
+    "sensor.inverter_{serial}_power",
+    "sensor.inverter_{serial}_energy_today",
+    "sensor.inverter_{serial}_ac_voltage",
+    "sensor.inverter_{serial}_ac_current",
+    "sensor.inverter_{serial}_frequency",
+    "sensor.inverter_{serial}_temperature",
+    "sensor.inverter_{serial}_status",
+    "sensor.inverter_{serial}_event_code",
+    "sensor.inverter_{serial}_panel_1_voltage",
+    "sensor.inverter_{serial}_panel_1_current",
+    "sensor.inverter_{serial}_panel_1_power",
+    "sensor.inverter_{serial}_panel_2_voltage",
+    "sensor.inverter_{serial}_panel_2_current",
+    "sensor.inverter_{serial}_panel_2_power",
+    "sensor.inverter_{serial}_lifetime_energy",
+    "binary_sensor.inverter_{serial}_online",
+}
+
+
+async def test_entity_ids_are_english_in_every_language(
+    hass: HomeAssistant, mock_ecu: MockModbusConnection
+) -> None:
+    """Shared automations must work in any language, so the ids never follow it.
+
+    Home Assistant builds new entity ids from the names in the user's
+    language. The names are English only, so the ids stay English. This also
+    catches a renamed entity, which would change the id for new installs.
+    """
+    hass.config.language = "nl"
+    # With an installation power, so the kW number exists as well.
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="APsystems ECU",
+        unique_id="704000000001",
+        data={"host": "192.0.2.10", "port": 502, CONF_INVERTERS: INVERTERS},
+        options={CONF_INSTALLATION_POWER: 2.0},
+    )
+    await setup_entry(hass, entry)
+
+    entity_ids = {
+        item.entity_id
+        for item in er.async_entries_for_config_entry(
+            er.async_get(hass), entry.entry_id
+        )
+    }
+    expected = ECU_ENTITY_IDS | {
+        entity_id.format(serial=item["serial_number"])
+        for item in INVERTERS
+        for entity_id in INVERTER_ENTITY_IDS
+    }
+    assert entity_ids == expected
 
 
 async def test_missing_inverter_goes_unavailable_totals_stay(
