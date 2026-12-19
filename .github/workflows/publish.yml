@@ -1,0 +1,34 @@
+name: Publish
+
+# Attaches apsystems_modbus.zip to every published release, as HACS does for
+# itself. hacs.json sets zip_release, so this is the file the Marketplace
+# downloads, and GitHub counts each download.
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  release_zip_file:
+    name: Publish zip file asset
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The Marketplace extracts the zip into custom_components/apsystems_modbus,
+      # so the files sit at the root of the zip.
+      - name: Zip the integration
+        run: |
+          cd "${{ github.workspace }}/custom_components/apsystems_modbus"
+          zip apsystems_modbus.zip -r ./
+
+      - name: Upload the zip to the release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          files: ${{ github.workspace }}/custom_components/apsystems_modbus/apsystems_modbus.zip
