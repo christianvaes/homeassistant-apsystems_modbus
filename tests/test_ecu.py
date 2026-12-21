@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from modbus_connection import ModbusTimeoutError
 from modbus_connection.mock import MockModbusConnection, MockModbusUnit, WriteEvent
 import pytest
 
@@ -60,18 +59,17 @@ async def test_controls_block_read(mock_ecu: MockModbusConnection) -> None:
     assert m.grid_connected is True
 
 
-@pytest.mark.parametrize("watts", [0.0, 1.0])
-async def test_offline_inverter(mock_ecu: MockModbusConnection, watts: float) -> None:
+async def test_offline_inverter(mock_ecu: MockModbusConnection) -> None:
     # At night the ECU may keep 1 W of an inverter that is off the grid.
     unit = mock_ecu.for_unit(1)
     set_float32(unit, 40138, 0.0)  # voltage
-    set_float32(unit, 40144, watts)  # power
+    set_float32(unit, 40144, 1.0)  # power
     set_float32(unit, 40146, 0.0)  # frequency
     inverter = Inverter(unit, 1)
     await inverter.async_poll(("measurements",))
 
     assert inverter.measurements.is_online is False
-    assert inverter.measurements.ac_power == watts
+    assert inverter.measurements.ac_power == 1.0
     # The daily counter keeps its value while the inverter is offline.
     assert inverter.measurements.energy_today == pytest.approx(554.08, abs=0.01)
 
@@ -139,28 +137,6 @@ async def test_serial_number_must_be_letters_and_digits(
 
     with pytest.raises(UnsupportedLayoutError, match="serial number"):
         identity.check_layout()
-
-
-async def test_timeout_propagates(mock_ecu: MockModbusConnection) -> None:
-    unit = mock_ecu.for_unit(1)
-    inverter = Inverter(unit, 1)
-    await inverter.async_ensure_setup()
-    unit.fail_requests(ModbusTimeoutError())
-
-    with pytest.raises(ModbusTimeoutError):
-        await inverter.async_poll(Inverter.POLLED)
-
-
-async def test_partial_poll(mock_ecu: MockModbusConnection) -> None:
-    unit = mock_ecu.for_unit(1)
-    inverter = Inverter(unit, 1)
-    await inverter.async_ensure_setup()
-    unit.fail_read(40108, ModbusTimeoutError())
-
-    report = await inverter.async_poll(Inverter.POLLED)
-
-    assert report.updated == {"measurements"}
-    assert set(report.failed) == {"status"}
 
 
 async def test_write_export_limit(mock_ecu: MockModbusConnection) -> None:

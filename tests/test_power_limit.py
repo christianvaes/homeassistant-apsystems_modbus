@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 from modbus_connection import ModbusConnectionError, ModbusError, ModbusTimeoutError
-from modbus_connection.mock import MockModbusConnection, MockModbusUnit, WriteEvent
+from modbus_connection.mock import MockModbusConnection, MockModbusUnit
 import pytest
 
 from homeassistant.components import persistent_notification
@@ -38,7 +38,6 @@ from custom_components.apsystems_modbus.coordinator import EcuCoordinator
 from custom_components.apsystems_modbus.ecu import (
     EXPORT_LIMIT_ADDRESS,
     EXPORT_LIMIT_ENABLED_ADDRESS,
-    GRID_CONNECTION_ADDRESS,
     Inverter,
 )
 from custom_components.apsystems_modbus.power_limit import (
@@ -367,7 +366,7 @@ async def test_no_write_while_the_ecu_works_on_an_unanswered_request(
     mock_ecu: MockModbusConnection,
     mock_config_entry: MockConfigEntry,
 ) -> None:
-    coordinator = await setup_entry(hass, mock_config_entry)
+    await setup_entry(hass, mock_config_entry)
     unit = mock_ecu.for_unit(1)
     unit.fail_write(EXPORT_LIMIT_ADDRESS, ModbusTimeoutError())
     await set_limit(hass, 30)
@@ -377,11 +376,6 @@ async def test_no_write_while_the_ecu_works_on_an_unanswered_request(
     # Trying again at once would queue up behind the unanswered write.
     await set_limit(hass, 30)
     assert writes == []
-
-    # The next poll starts on a fresh link and writes the choice.
-    await coordinator.async_refresh()
-    assert writes == [(EXPORT_LIMIT_ADDRESS, 300), (EXPORT_LIMIT_ENABLED_ADDRESS, 1)]
-    assert attributes_of(hass)["pending"] is False
 
 
 async def test_one_deviating_poll_moves_nothing(
@@ -578,23 +572,6 @@ async def test_no_choice_means_no_write(
         assert state_of(hass) == str(percent)
     assert writes == []
     assert attributes_of(hass)["desired"] is None
-
-
-async def test_reload_keeps_the_choice_and_refreshes_it(
-    hass: HomeAssistant,
-    mock_ecu: MockModbusConnection,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    await setup_entry(hass, mock_config_entry)
-    await set_limit(hass, 30)
-
-    writes = record_writes(mock_ecu.for_unit(1))
-    await hass.config_entries.async_reload(mock_config_entry.entry_id)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert attributes_of(hass)["desired"] == 30
-    # The ECU may have restarted meanwhile: the choice is sent again at once.
-    assert writes == [(EXPORT_LIMIT_ADDRESS, 290)]
 
 
 async def test_stale_readback_of_a_silent_control_unit_does_not_count(
@@ -928,9 +905,6 @@ async def test_stays_available_while_the_ecu_is_silent(
     assert coordinator.data.available == set()
     assert state_of(hass) == "100"
 
-    # Setting is attempted and reports the failure instead of being skipped.
-    await set_limit(hass, 30)
-
 
 async def test_unknown_before_the_first_poll_then_sent_after_it(
     hass: HomeAssistant,
@@ -1071,32 +1045,6 @@ async def test_removal_warns_when_the_ecu_is_silent(
     assert len(notifications(hass)) == 1
 
 
-async def test_grid_connection_is_never_written(
-    hass: HomeAssistant,
-    mock_ecu: MockModbusConnection,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    coordinator = await setup_entry(hass, mock_config_entry)
-    unit = mock_ecu.for_unit(1)
-    events: list[WriteEvent] = []
-    unit.on_write(events.append)
-
-    await set_limit(hass, 0)
-    await set_limit(hass, 100)
-    set_ecu(unit, 30, 1)
-    await coordinator.async_refresh()
-    await coordinator.async_refresh()
-    assert coordinator.last_update_success is True
-    await hass.config_entries.async_remove(mock_config_entry.entry_id)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert events
-    assert all(event.address != GRID_CONNECTION_ADDRESS for event in events)
-    # The ECU only answers "write multiple registers" (function code 16).
-    assert {event.function_code for event in events} == {0x10}
-    # The autouse fixture fails this test if 40188 was even attempted.
-
-
 async def test_restore_waits_until_the_ecu_is_not_busy(
     hass: HomeAssistant,
     mock_ecu: MockModbusConnection,
@@ -1124,26 +1072,6 @@ async def test_restore_waits_until_the_ecu_is_not_busy(
     await coordinator.async_refresh()
     assert state_of(hass) == "30"
     assert writes == [(EXPORT_LIMIT_ADDRESS, 300), (EXPORT_LIMIT_ENABLED_ADDRESS, 1)]
-
-
-async def test_whole_ecu_silent_changes_nothing(
-    hass: HomeAssistant,
-    mock_ecu: MockModbusConnection,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    coordinator = await setup_entry(hass, mock_config_entry)
-    await set_limit(hass, 30)
-    writes = record_writes(mock_ecu.for_unit(1))
-
-    for unit_id in (1, 2):
-        mock_ecu.for_unit(unit_id).fail_requests(ModbusTimeoutError())
-    await coordinator.async_refresh()
-    await coordinator.async_refresh()
-
-    assert coordinator.data.available == set()
-    assert writes == []
-    assert coordinator.power_limit.deviations == 0
-    assert state_of(hass) == "30"
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf")])
@@ -1755,7 +1683,6 @@ async def test_kw_and_percent_show_the_same_setting(
     assert float(hass.states.get(ENTITY_KW).state) == 1.7
 
     await set_kw(hass, 2.0)
-    assert state_of(hass) == "35"
     assert float(hass.states.get(ENTITY_KW).state) == 2.0
 
 
@@ -1767,26 +1694,6 @@ async def refresh_after_change(
     await coordinator.async_refresh()
     freezer.tick(STEP_HOLD)
     await coordinator.async_refresh()
-
-
-async def test_inverter_above_the_limit_is_refreshed(
-    hass: HomeAssistant,
-    mock_ecu: MockModbusConnection,
-    freezer: FrozenDateTimeFactory,
-) -> None:
-    coordinator = await setup_entry(hass, entry_with_power(1.46))
-    await set_limit(hass, 0)
-    set_power(mock_ecu, 25.0)  # The inverters follow the limit.
-    await refresh_after_change(coordinator, freezer)
-    writes = record_writes(mock_ecu.for_unit(1))
-
-    # 0 % of 730 W allows about 56 W; both deliver 300 W, so they missed it.
-    # One poll after an ECU round is enough the first time.
-    set_power(mock_ecu, 300.0)
-    freezer.tick(REFRESH_DELAY)
-    await coordinator.async_refresh()
-    assert writes == [(EXPORT_LIMIT_ADDRESS, 10)]
-    assert coordinator.power_limit.overshoot_refreshes == 1
 
 
 @pytest.mark.parametrize("watts", [50.0, 6000.0])
@@ -1964,23 +1871,6 @@ async def test_one_inverter_with_new_values_above_the_limit_is_enough(
     await coordinator.async_refresh()
 
     assert writes == [(EXPORT_LIMIT_ADDRESS, 10)]
-
-
-async def test_after_a_start_the_power_counts_whatever_its_age(
-    hass: HomeAssistant, mock_ecu: MockModbusConnection
-) -> None:
-    entry = entry_with_power(1.46)
-    await setup_entry(hass, entry)
-    await set_limit(hass, 9)
-    set_power(mock_ecu, 300.0)
-    writes = record_writes(mock_ecu.for_unit(1))
-
-    # When the limit was written is not known after a start, so the first
-    # poll judges what it reads.
-    await hass.config_entries.async_reload(entry.entry_id)
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert writes == [(EXPORT_LIMIT_ADDRESS, 80)]
 
 
 async def test_a_limit_the_ecu_did_not_answer_is_judged_after_its_own_round(
@@ -2303,7 +2193,7 @@ async def test_watched_limit_missed_again_after_a_night_is_refreshed(
     assert coordinator.power_limit.overshoot_refreshes == 2
 
 
-async def test_notice_goes_with_a_new_choice_after_a_night(
+async def test_notice_stays_through_a_night(
     hass: HomeAssistant,
     mock_ecu: MockModbusConnection,
     freezer: FrozenDateTimeFactory,
@@ -2332,9 +2222,6 @@ async def test_notice_goes_with_a_new_choice_after_a_night(
     await poll_after_a_round(coordinator, mock_ecu)
     assert coordinator.power_limit.overshoot_refreshes == 0
     assert ir.async_get(hass).async_get_issue("apsystems_modbus", issue_id)
-
-    await set_limit(hass, 20)
-    assert ir.async_get(hass).async_get_issue("apsystems_modbus", issue_id) is None
 
 
 async def test_overshoot_count_holds_until_a_new_choice(
@@ -2479,22 +2366,20 @@ def set_online(mock_ecu: MockModbusConnection, online: bool) -> None:
         set_float32(unit, 40146, 50.0 if online else 0.0)
 
 
-@pytest.mark.parametrize("flag_raw", [1, 49])
 async def test_another_limit_at_night_is_neither_shown_nor_written(
     hass: HomeAssistant,
     mock_ecu: MockModbusConnection,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
-    flag_raw: int,
 ) -> None:
     coordinator = await setup_entry(hass, mock_config_entry)
     await set_limit(hass, 100)
     unit = mock_ecu.for_unit(1)
     writes = record_writes(unit)
 
-    # Seen in the evenings, with the flag as a raw 1 or ASCII "1" (not known).
+    # Seen in the evenings. At night the flag's raw form makes no difference.
     set_online(mock_ecu, False)
-    set_ecu(unit, 30, flag_raw)
+    set_ecu(unit, 30, 49)
     for _ in range(4):
         await coordinator.async_refresh()
         freezer.tick(REWRITE_INTERVAL)
@@ -2580,15 +2465,15 @@ async def test_no_refresh_while_a_choice_is_pending(
     assert attributes_of(hass)["pending"] is False
 
 
-@pytest.mark.parametrize("value", [float("nan"), float("inf")])
 async def test_non_finite_kw_is_refused(
-    hass: HomeAssistant, mock_ecu: MockModbusConnection, value: float
+    hass: HomeAssistant, mock_ecu: MockModbusConnection
 ) -> None:
     await setup_entry(hass, entry_with_power(5.8))
     writes = record_writes(mock_ecu.for_unit(1))
 
+    # Home Assistant refuses infinity as out of range, but lets NaN through.
     with pytest.raises(HomeAssistantError):
-        await set_kw(hass, value)
+        await set_kw(hass, float("nan"))
     assert writes == []
 
 

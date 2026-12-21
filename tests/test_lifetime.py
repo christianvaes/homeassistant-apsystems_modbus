@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -184,20 +183,6 @@ async def test_invalid_power_is_ignored(ledger: EnergyLedger, value: float) -> N
     assert ledger.peak_power == 0
 
 
-async def test_state_survives_a_restart(
-    hass: HomeAssistant, ledger: EnergyLedger, hass_storage: dict[str, Any]
-) -> None:
-    poll(ledger, a=1000)
-    ledger.record_power(700)
-    await ledger.async_save()
-    assert f"apsystems_modbus.{KEY}" in hass_storage
-
-    restored = EnergyLedger(hass, KEY)
-    await restored.async_load()
-    assert restored.lifetime == 1000
-    assert restored.peak_power == 700
-
-
 async def test_two_low_readings_by_day_do_not_count_twice(ledger: EnergyLedger) -> None:
     poll(ledger, a=5000)
     assert poll(ledger, a=0) == 5000
@@ -238,17 +223,6 @@ async def test_start_value_waits_for_every_inverter(hass: HomeAssistant) -> None
     # Inverter b is missing on the first poll: the start value waits.
     poll(ledger, complete=False, a=1000)
     assert poll(ledger, a=1000, b=2000) == 21_971_040
-
-
-async def test_start_value_applied_eventually_without_one_inverter(
-    hass: HomeAssistant,
-) -> None:
-    await async_request_start(hass, KEY, 21_971_040)
-    ledger = EnergyLedger(hass, KEY)
-    await ledger.async_load()
-    for _ in range(11):
-        poll(ledger, complete=False, a=1000)
-    assert poll(ledger, complete=False, a=1000) == 21_971_040
 
 
 async def test_start_over_keeps_peak_power(

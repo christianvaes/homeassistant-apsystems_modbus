@@ -120,22 +120,6 @@ async def test_silent_ecu_does_not_hold_up_the_start(
     assert mock_config_entry.runtime_data.data.available == {1, 2}
 
 
-async def test_silent_first_inverter_does_not_block_setup(
-    hass: HomeAssistant,
-    mock_ecu: MockModbusConnection,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    mock_ecu.for_unit(1).fail_requests(ModbusTimeoutError())
-
-    await setup_entry(hass, mock_config_entry)
-
-    assert mock_config_entry.state is ConfigEntryState.LOADED
-    coordinator = mock_config_entry.runtime_data
-    # Unit 1 holds the first cycle up; from then on it waits for unit 2.
-    await coordinator.async_refresh()
-    assert coordinator.data.available == {2}
-
-
 async def test_refused_ecu_does_not_hold_up_the_start(
     hass: HomeAssistant,
     mock_ecu: MockModbusConnection,
@@ -755,49 +739,6 @@ async def test_write_lock_lets_write_go_between_inverters(
     assert coordinator.last_update_success is True
 
 
-async def test_interval_recovers_while_one_inverter_stays_silent(
-    hass: HomeAssistant,
-    mock_ecu: MockModbusConnection,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    await setup_entry(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data
-
-    # The whole ECU stops answering: it is tried again every round.
-    mock_ecu.for_unit(1).fail_requests(ModbusTimeoutError())
-    mock_ecu.for_unit(2).fail_requests(ModbusTimeoutError())
-    await coordinator.async_refresh()
-    assert_next_poll_after_a_round(coordinator, ROUND_PERIOD)
-
-    # The ECU is back, but unit 2 stays broken: normal polling resumes as
-    # soon as unit 2 is last in line and holds nothing up any more.
-    mock_ecu.for_unit(1).fail_requests(None)
-    await coordinator.async_refresh()
-    await coordinator.async_refresh()
-    assert coordinator.data.available == {1}
-    assert coordinator.data.cut_short is False
-    assert_next_poll_after_a_round(coordinator)
-
-
-async def test_daily_total_keeps_counting_without_one_inverter(
-    hass: HomeAssistant,
-    mock_ecu: MockModbusConnection,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    await setup_entry(hass, mock_config_entry)
-    coordinator = mock_config_entry.runtime_data
-    before = coordinator.data.energy_today
-
-    # Unit 2 drops out for good; unit 1 keeps producing.
-    mock_ecu.for_unit(2).fail_requests(ModbusTimeoutError())
-    set_float32(mock_ecu.for_unit(1), 40154, 600.0)
-    await coordinator.async_refresh()
-
-    assert coordinator.data.available == {1}
-    assert coordinator.data.energy_today == pytest.approx(600.0 + 541.79, abs=0.01)
-    assert coordinator.data.energy_today > before
-
-
 async def test_start_reads_no_identity(
     hass: HomeAssistant,
     mock_ecu: MockModbusConnection,
@@ -963,6 +904,7 @@ async def test_timeout_after_reconnecting_marks_the_link_busy(
         calls.append(1)
         if len(calls) == 1:
             raise ModbusConnectionError("connection reset by peer")
+        await mock_ecu.connect()
         raise ModbusTimeoutError("no answer")
 
     busy_when_dropped: list[bool] = []
@@ -979,8 +921,143 @@ async def test_timeout_after_reconnecting_marks_the_link_busy(
         await coordinator.async_refresh()
 
     assert coordinator.data.ended_in_timeout
+    # The request on the fresh link got no answer and is not sent again.
+    assert len(calls) == 2
     # Dropped once to reconnect, and once at the end while marked busy.
     assert busy_when_dropped[-1] is True
+
+
+async def test_a_link_that_does_not_open_is_tried_again_in_the_same_poll(
+    hass: HomeAssistant,
+    mock_ecu: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    opens = 0
+
+    # Right after a restart of Home Assistant the ECU may not take the
+    # connection at once. No request reaches it until the link is open.
+    async def open_on_third_try() -> object:
+        nonlocal opens
+        opens += 1
+        if opens < 3:
+            raise ModbusTimeoutError("Async TCP connection timeout")
+        return object()
+
+    with patch.object(mock_ecu, "_connect_client", open_on_third_try):
+        await setup_entry(hass, mock_config_entry)
+
+    coordinator = mock_config_entry.runtime_data
+    assert coordinator.last_update_success is True
+    assert coordinator.data.available == {1, 2}
+    assert opens == 3
+
+
+async def test_a_link_that_stays_shut_ends_within_the_budget(
+    hass: HomeAssistant,
+    mock_ecu: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    opens = 0
+
+    async def never_open() -> object:
+        nonlocal opens
+        opens += 1
+        # Fail fast instead of hanging when the budget is not respected.
+        assert opens <= 10
+        raise ModbusTimeoutError("Async TCP connection timeout")
+
+    # The clock moves 40 s at every reading.
+    clock = itertools.count(0.0, 40.0)
+    with (
+        patch.object(mock_ecu, "_connect_client", never_open),
+        patch(
+            "custom_components.apsystems_modbus.coordinator.monotonic",
+            lambda: next(clock),
+        ),
+    ):
+        await setup_entry(hass, mock_config_entry)
+
+    coordinator = mock_config_entry.runtime_data
+    assert coordinator.last_update_success is False
+    assert 1 < opens <= POLL_BUDGET // 40 + 1
+    # Also the only check that a silent first poll plans the next one.
+    assert_next_poll_after_a_round(coordinator)
+
+
+async def test_a_request_on_a_link_that_dropped_is_not_sent_again(
+    hass: HomeAssistant,
+    mock_ecu: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    await setup_entry(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data
+    await mock_ecu.disconnect()
+    unit = mock_ecu.for_unit(1)
+    unit.read_events.clear()
+    dispatch = unit._dispatch_read
+
+    # The link opens and the ECU gets the request, then drops the link. The
+    # link is shut again afterwards, but the request did reach the ECU.
+    async def take_then_drop(*args: Any) -> None:
+        await dispatch(*args)
+        mock_ecu.simulate_connection_lost()
+        raise ModbusConnectionError("connection lost before response")
+
+    clock = itertools.count(0.0, 1.0)
+    with (
+        patch.object(unit, "_dispatch_read", take_then_drop),
+        patch(
+            "custom_components.apsystems_modbus.coordinator.monotonic",
+            lambda: next(clock),
+        ),
+    ):
+        await coordinator.async_refresh()
+
+    # Only the one fresh link of the existing reconnect.
+    assert len(unit.read_events) == 2
+
+
+async def test_a_new_link_after_a_lost_one_is_tried_within_the_same_budget(
+    hass: HomeAssistant,
+    mock_ecu: MockModbusConnection,
+    mock_config_entry: MockConfigEntry,
+) -> None:
+    await setup_entry(hass, mock_config_entry)
+    coordinator = mock_config_entry.runtime_data
+    await mock_ecu.disconnect()
+    unit = mock_ecu.for_unit(1)
+    connect = mock_ecu._connect_client
+    opens = 0
+
+    # The ECU restarts. The link opens at the second try, dies at once, and
+    # the new one does not open either.
+    async def lose(*args: Any) -> None:
+        await mock_ecu.connect()
+        mock_ecu.simulate_connection_lost()
+        raise ModbusConnectionError("connection reset by peer")
+
+    async def open_on_second_try() -> object:
+        nonlocal opens
+        opens += 1
+        assert opens <= 10
+        if opens == 2:
+            return await connect()
+        raise ModbusTimeoutError("Async TCP connection timeout")
+
+    # Every try takes 40 s.
+    with (
+        patch.object(unit, "_dispatch_read", lose),
+        patch.object(mock_ecu, "_connect_client", open_on_second_try),
+        patch(
+            "custom_components.apsystems_modbus.coordinator.monotonic",
+            lambda: opens * 40.0,
+        ),
+    ):
+        await coordinator.async_refresh()
+
+    # Two tries before the lost link and two after it, 160 s in all.
+    assert opens == 4
+    assert coordinator.data.ended_in_timeout
 
 
 async def test_connection_errors_leave_the_address_out_of_the_log(

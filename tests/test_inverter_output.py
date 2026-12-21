@@ -34,10 +34,7 @@ from pytest_homeassistant.common import (
 )
 
 from custom_components.apsystems_modbus.coordinator import EcuCoordinator
-from custom_components.apsystems_modbus.ecu import (
-    EXPORT_LIMIT_ADDRESS,
-    GRID_CONNECTION_ADDRESS,
-)
+from custom_components.apsystems_modbus.ecu import GRID_CONNECTION_ADDRESS
 
 from .conftest import set_float32
 
@@ -195,8 +192,12 @@ async def test_late_clock_write_is_skipped_and_caught_up(
     mock_ecu: MockModbusConnection,
     mock_config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     coordinator = await setup_entry(hass, mock_config_entry, freezer)
+    caplog.set_level(
+        logging.DEBUG, logger="custom_components.apsystems_modbus.inverter_output"
+    )
     await switch(hass, SERVICE_TURN_OFF)
     writes = conn_writes(mock_ecu)
 
@@ -205,6 +206,10 @@ async def test_late_clock_write_is_skipped_and_caught_up(
     await at(hass, freezer, "11:05:07")
     assert writes == []
     assert coordinator.inverter_output.catch_up
+    # The debug log shows the write, its answer and the skipped one.
+    assert "Writing grid connection register 40188 = 0" in caplog.text
+    assert "answered after" in caplog.text
+    assert "too late for the ECU round" in caplog.text
 
     # The next healthy poll sends it.
     await coordinator.async_refresh()
@@ -323,7 +328,6 @@ async def test_switch_never_touches_the_power_limit(
     await at(hass, freezer, "11:05:00")
     await switch(hass, SERVICE_TURN_ON)
 
-    assert EXPORT_LIMIT_ADDRESS not in addresses
     assert set(addresses) == {GRID_CONNECTION_ADDRESS}
 
 
@@ -412,28 +416,6 @@ async def test_removal_tells_the_user_when_the_ecu_is_silent(
     assert any(
         "Inverter output was off" in n["message"] for n in notifications.values()
     )
-
-
-async def test_debug_log_shows_the_writes(
-    hass: HomeAssistant,
-    mock_ecu: MockModbusConnection,
-    mock_config_entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    await setup_entry(hass, mock_config_entry, freezer)
-    caplog.set_level(
-        logging.DEBUG, logger="custom_components.apsystems_modbus.inverter_output"
-    )
-
-    await switch(hass, SERVICE_TURN_OFF)
-    freezer.move_to(START.replace(minute=5, second=7))
-    async_fire_time_changed(hass, START.replace(minute=5) + timedelta(seconds=7))
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    assert "Writing grid connection register 40188 = 0" in caplog.text
-    assert "answered after" in caplog.text
-    assert "too late for the ECU round" in caplog.text
 
 
 async def test_failed_clock_write_is_caught_up(

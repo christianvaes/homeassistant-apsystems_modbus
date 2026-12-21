@@ -199,6 +199,8 @@ class EcuCoordinator(DataUpdateCoordinator[EcuData]):
         """Nothing answered in the last cycle."""
         self._silent_since: datetime | None = None
         self._reconnected = False
+        self._cycle_clock = 0.0
+        """``monotonic()`` at the start of the current or last poll."""
         self._turns = 0
         self._last_turn: dict[int, int] = {}
         """Per unit id: the number of the last turn it got, to share them fairly."""
@@ -228,7 +230,7 @@ class EcuCoordinator(DataUpdateCoordinator[EcuData]):
     # Reads the inverters in turn, within the budget, and finishes the cycle.
     async def _async_read_cycle(self) -> EcuData:
         data = EcuData()
-        started = monotonic()
+        started = self._cycle_clock = monotonic()
         self.cycle_started = dt_util.utcnow()
         # A probe of the config flow on the same link may have lowered the
         # timeout. The ECU needs the full time.
@@ -372,8 +374,9 @@ class EcuCoordinator(DataUpdateCoordinator[EcuData]):
     ) -> UpdateReport:
         """Read the blocks of one inverter, taking ``write_lock`` per block.
 
-        A write then waits for one read at most. An unanswered first block
-        raises ``ModbusTimeoutError``; a later one lands in the report.
+        A write then waits for one read at most, up to ``POLL_BUDGET`` while
+        the link does not open. An unanswered first block raises
+        ``ModbusTimeoutError``, a later one lands in the report.
         """
         report = UpdateReport()
         for name in names:
@@ -382,7 +385,7 @@ class EcuCoordinator(DataUpdateCoordinator[EcuData]):
                     # A write in between went unanswered: the ECU is busy.
                     break
                 try:
-                    await inverter.async_poll((name,), report)
+                    await self._async_poll_block(inverter, name, report)
                 except ModbusTimeoutError:
                     self.link_busy = True
                     raise
@@ -400,7 +403,7 @@ class EcuCoordinator(DataUpdateCoordinator[EcuData]):
                     )
                     await self._async_drop_link()
                     try:
-                        await inverter.async_poll((name,), report)
+                        await self._async_poll_block(inverter, name, report)
                     except ModbusTimeoutError:
                         self.link_busy = True
                         raise
@@ -415,6 +418,33 @@ class EcuCoordinator(DataUpdateCoordinator[EcuData]):
                 ):
                     self.power_limit.note_read()
         return report
+
+    async def _async_poll_block(
+        self, inverter: Inverter, name: str, report: UpdateReport
+    ) -> None:
+        """Poll one block, trying again while the link does not open in time.
+
+        Right after a restart of Home Assistant the ECU may not take the
+        connection at first. A timeout while the link stays shut means the
+        link did not open, so no request reached the ECU and a new try costs
+        it nothing. That goes on until the link opens or ``POLL_BUDGET`` is
+        used up. Any other error goes up as before, also one that broke a link
+        that had just opened: that request may have reached the ECU. Only the
+        first block of an inverter raises a timeout, a later one lands in the
+        report and is not tried again.
+        """
+        while True:
+            try:
+                await inverter.async_poll((name,), report)
+            except ModbusTimeoutError:
+                if (
+                    inverter.modbus_unit.connected
+                    or monotonic() - self._cycle_clock >= POLL_BUDGET
+                ):
+                    raise
+                _LOGGER.debug("The link did not open in time, trying again")
+            else:
+                return
 
     def _blocks_for(self, unit_id: int) -> tuple[str, ...]:
         """Both blocks, or while the ECU struggles the status only when old."""

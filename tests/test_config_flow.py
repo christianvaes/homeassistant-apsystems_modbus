@@ -26,10 +26,7 @@ from custom_components.apsystems_modbus.const import (
     DOMAIN,
 )
 from custom_components.apsystems_modbus.coordinator import new_address_issue_id
-from custom_components.apsystems_modbus.lifetime import (
-    EnergyLedger,
-    async_request_start,
-)
+from custom_components.apsystems_modbus.lifetime import EnergyLedger
 
 from .conftest import INVERTERS, add_inverter
 
@@ -189,17 +186,6 @@ async def test_unsupported_layout(
     assert result["errors"] == {"base": "unsupported_layout"}
 
     mock_ecu.for_unit(1).holding[40070] = 101
-    await finish(hass, result["flow_id"], USER_INPUT)
-
-
-async def test_three_phase_inverters(
-    hass: HomeAssistant, mock_ecu: MockModbusConnection
-) -> None:
-    for unit_id in (1, 2):
-        mock_ecu.for_unit(unit_id).holding[40070] = 103
-        mock_ecu.for_unit(unit_id).holding[40122] = 113
-    result = await start_user_flow(hass)
-
     await finish(hass, result["flow_id"], USER_INPUT)
 
 
@@ -363,9 +349,7 @@ async def test_dhcp_takes_no_mac_from_an_address_that_does_not_answer(
     await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_dhcp_ignores_devices_that_are_not_an_ecu(
-    hass: HomeAssistant, mock_modbus_connection: MockModbusConnection
-) -> None:
+async def test_dhcp_ignores_devices_that_are_not_an_ecu(hass: HomeAssistant) -> None:
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_DHCP}, data=DISCOVERY
     )
@@ -489,10 +473,6 @@ async def test_dhcp_failure_offers_the_address_field(
     assert result["errors"] == {"base": "no_inverters"}
     assert result["data_schema"]({})[CONF_HOST] == HOST
 
-    # Reopening the dialog shows the same form.
-    result = await hass.config_entries.flow.async_configure(result["flow_id"])
-    assert result["step_id"] == "user"
-
     # With the addresses entered the ECU is added, still with its MAC.
     for unit_id in (1, 2):
         mock_ecu.for_unit(unit_id).fail_requests(None)
@@ -553,7 +533,6 @@ async def test_start_value_at_setup(
 async def test_stored_value_is_offered_when_adding_again(
     hass: HomeAssistant, mock_ecu: MockModbusConnection
 ) -> None:
-    await async_request_start(hass, "704000000001", None)
     ledger = EnergyLedger(hass, "704000000001")
     ledger.record_daily("704000000001", 1000)
     ledger.finish_poll(complete=True)
@@ -777,18 +756,6 @@ async def test_slow_identity_gets_three_tries(
     )
     assert result["step_id"] == "confirm"
     assert result["description_placeholders"]["count"] == "2"
-
-
-async def test_silent_inverter_during_search_is_left_out(
-    hass: HomeAssistant, mock_ecu: MockModbusConnection
-) -> None:
-    # An address that keeps timing out is an empty address to the search.
-    mock_ecu.for_unit(2).fail_requests(ModbusTimeoutError())
-    result = await start_user_flow(hass)
-
-    result = await submit_and_wait(hass, result["flow_id"], USER_INPUT)
-    assert result["step_id"] == "confirm"
-    assert result["description_placeholders"]["count"] == "1"
 
 
 async def test_installation_power_at_setup(

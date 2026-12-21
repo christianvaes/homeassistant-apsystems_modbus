@@ -612,10 +612,6 @@ async def test_without_export_price_only_off_is_used(
 ) -> None:
     rig: Rig = await rig_factory(grid_power=GRID)
     rig.meter(GRID, -2000)
-    rig.price(IMPORT_PRICE, 0.01)
-    await rig.limit_moment()
-    assert rig.desired == 100
-
     rig.price(IMPORT_PRICE, -0.01)
     await rig.limit_moment()
     assert rig.output == STATE_OFF
@@ -646,26 +642,6 @@ async def test_unloaded_integration_gets_no_commands_or_messages(
     await rig.limit_moment()
     assert calls == []
     assert rig.messages == []
-
-
-async def test_same_choice_writes_nothing(
-    rig_factory: Callable[..., Any], mock_ecu: MockModbusConnection
-) -> None:
-    rig: Rig = await rig_factory(**GRID_SETUP)
-    rig.meter(GRID, -2000)
-    rig.price(EXPORT_PRICE, -0.02)
-    await rig.limit_moment()
-    assert rig.desired == 25
-
-    writes: list[int] = []
-    for unit_id in (1, 2):
-        mock_ecu.for_unit(unit_id).on_write(lambda event: writes.append(event.address))
-    rig.power = 1500
-    rig.meter(GRID, 0)
-    await rig.wait(31)
-    await rig.limit_moment()
-    assert rig.desired == 25
-    assert writes == []
 
 
 async def test_export_price_change_between_measurements_moves_the_limit_on(

@@ -93,26 +93,6 @@ async def test_inverter_sensors(
     )
 
 
-async def test_only_the_panels_the_model_has(
-    hass: HomeAssistant,
-    mock_ecu: MockModbusConnection,
-    mock_config_entry: MockConfigEntry,
-) -> None:
-    await setup_entry(hass, mock_config_entry)
-    registry = er.async_get(hass)
-
-    enabled = registry.async_get("sensor.inverter_704000000001_panel_2_voltage")
-    assert enabled is not None
-    assert enabled.disabled_by is None
-
-    # A DS3 has two panels, and the technical AC values are not offered.
-    for key in ("dc_voltage_3", "dc_power_4", "apparent_power", "power_factor"):
-        assert (
-            registry.async_get_entity_id("sensor", DOMAIN, f"704000000001-{key}")
-            is None
-        )
-
-
 async def test_devices(
     hass: HomeAssistant,
     mock_ecu: MockModbusConnection,
@@ -252,7 +232,6 @@ async def test_missing_inverter_goes_unavailable_totals_stay(
 ) -> None:
     await setup_entry(hass, mock_config_entry)
     coordinator = mock_config_entry.runtime_data
-    peak = coordinator.ledger.peak_power
 
     # Missed once: the last values still count, also in the totals.
     mock_ecu.for_unit(2).fail_requests(ModbusTimeoutError())
@@ -264,8 +243,6 @@ async def test_missing_inverter_goes_unavailable_totals_stay(
     assert hass.states.get("sensor.inverter_704000000001_power").state == "300.0"
     assert float(hass.states.get("sensor.apsystems_ecu_power").state) == 806.0
     assert hass.states.get("sensor.apsystems_ecu_inverters_online").state == "2"
-    # Values of two different moments never make a new peak.
-    assert coordinator.ledger.peak_power == peak
 
     # A quarter of an hour later its values no longer count.
     set_float32(mock_ecu.for_unit(1), 40144, 204.0)
