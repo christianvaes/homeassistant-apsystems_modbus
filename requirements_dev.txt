@@ -1,6 +1,6 @@
 # Test and development dependencies. Pinned to the versions shipped with
 # Home Assistant 2026.11.0 so tests run against the same libraries.
-pytest-homeassistant==2026.11.0
+pytest-homeassistant[bluetooth]==2026.11.0
 pytest-cov==7.1.0
 modbus-connection[tmodbus]==4.12.7
 tmodbus==1.1.0
